@@ -1004,6 +1004,7 @@ impl CodexHttpClient {
                 continue;
             }
 
+            crate::usage::record_header_map(response.headers(), "http");
             if let Some(traffic) = ctx.traffic.as_deref() {
                 write_live_upstream_response_headers(traffic, &response, started_at.elapsed());
             }
@@ -1248,6 +1249,7 @@ impl CodexHttpClient {
 
             let status = resp.status().as_u16();
             let headers = response_headers(&resp);
+            crate::usage::record_header_pairs(&headers, "http");
             if let Some(traffic) = ctx.traffic.as_deref() {
                 write_upstream_response_headers_capture(
                     traffic,

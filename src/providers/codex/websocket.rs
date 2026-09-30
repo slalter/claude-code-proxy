@@ -1807,6 +1807,7 @@ async fn connect_via_http_proxy_tunnel(
         &subprotocols,
     )
     .map_err(ConnectAttemptError::Origin)?;
+    crate::usage::record_header_map(response.headers(), "websocket_handshake");
     Ok(websocket)
 }
 
@@ -1870,6 +1871,7 @@ async fn connect_via_http_upgrade(
         &websocket_key,
         &subprotocols,
     )?;
+    crate::usage::record_header_map(response.headers(), "websocket_handshake");
     let upgraded = response
         .upgrade()
         .await
@@ -2140,6 +2142,7 @@ where
                     tc.write_json_event("040-upstream-event", &parsed);
                 }
 
+                crate::usage::record_event(&parsed);
                 if is_response_event(&parsed) {
                     response_started = true;
                     last_response_event_at = Instant::now();
@@ -2317,6 +2320,7 @@ where
                     tc.write_json_event("040-upstream-event", &parsed);
                 }
 
+                crate::usage::record_event(&parsed);
                 if is_response_event(&parsed) {
                     response_started = true;
                     last_response_event_at = Instant::now();

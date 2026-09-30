@@ -262,6 +262,7 @@ pub fn app_with_features(
     });
     let router = Router::new()
         .route("/healthz", get(healthz))
+        .route("/usage", get(handler_usage))
         .route("/monitor", get(handler_monitor))
         .route("/v1/messages", post(handler_messages))
         .route("/v1/messages/count_tokens", post(handler_count_tokens))
@@ -341,6 +342,12 @@ async fn handler_monitor(
 
 async fn healthz() -> Json<serde_json::Value> {
     Json(json!({ "ok": true }))
+}
+
+/// Latest ChatGPT subscription usage data observed on Codex responses
+/// (`x-codex-*` headers, `codex.rate_limits` events). GuruCloudAI patch.
+async fn handler_usage() -> Json<serde_json::Value> {
+    Json(crate::usage::snapshot_json())
 }
 
 #[derive(serde::Deserialize)]
