@@ -70,13 +70,91 @@ pub fn record_header_pairs(headers: &[(String, String)], source: &str) {
 }
 
 /// Record a `codex.rate_limits` WebSocket event; any other event is ignored.
+///
+/// The WebSocket transport (the default) never sees the `x-codex-*` response
+/// headers, so the event is also folded into the header map in the same
+/// `x-codex-*` vocabulary the HTTP transport produces. Windows are mapped by
+/// LENGTH, not by the event's primary/secondary labels: a 300-minute window
+/// becomes the `primary` (5-hour) header set and a 10080-minute window the
+/// `secondary` (7-day) set. Pro plans currently expose only the weekly window
+/// and report it as the event's `primary`; by length it is the 7-day meter.
 pub fn record_event(payload: &serde_json::Value) {
     if payload.get("type").and_then(|v| v.as_str()) != Some("codex.rate_limits") {
         return;
     }
+    let derived = headers_from_rate_limits_event(payload);
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
     guard.rate_limits = Some(payload.clone());
     guard.rate_limits_captured_at = Some(now_iso());
+    if !derived.is_empty() {
+        guard.headers = derived;
+        guard.headers_captured_at = Some(now_iso());
+        guard.headers_source = Some("websocket_rate_limits_event".to_string());
+    }
+}
+
+fn window_prefix(window_minutes: Option<u64>, fallback: &str) -> &'static str {
+    match window_minutes {
+        Some(m) if m <= 600 => "primary",
+        Some(m) if m >= 1440 => "secondary",
+        _ => {
+            if fallback == "secondary" {
+                "secondary"
+            } else {
+                "primary"
+            }
+        }
+    }
+}
+
+fn json_scalar_string(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// The `x-codex-*` header map equivalent of a `codex.rate_limits` event.
+pub fn headers_from_rate_limits_event(payload: &serde_json::Value) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let limits = payload.get("rate_limits").unwrap_or(&serde_json::Value::Null);
+    for label in ["primary", "secondary"] {
+        let Some(window) = limits.get(label).filter(|w| w.is_object()) else {
+            continue;
+        };
+        let minutes = window.get("window_minutes").and_then(|v| v.as_u64());
+        let prefix = window_prefix(minutes, label);
+        for (field, suffix) in [
+            ("used_percent", "used-percent"),
+            ("reset_at", "reset-at"),
+            ("reset_after_seconds", "reset-after-seconds"),
+            ("window_minutes", "window-minutes"),
+        ] {
+            if let Some(value) = window.get(field).and_then(json_scalar_string) {
+                out.insert(format!("{HEADER_PREFIX}{prefix}-{suffix}"), value);
+            }
+        }
+    }
+    if let Some(plan) = payload.get("plan_type").and_then(json_scalar_string) {
+        out.insert(format!("{HEADER_PREFIX}plan-type"), plan);
+    }
+    if let Some(credits) = payload.get("credits").filter(|c| c.is_object()) {
+        for (field, suffix) in [
+            ("has_credits", "credits-has_credits"),
+            ("balance", "credits-balance"),
+            ("unlimited", "credits-unlimited"),
+        ] {
+            if let Some(value) = credits.get(field).and_then(json_scalar_string) {
+                out.insert(format!("{HEADER_PREFIX}{suffix}"), value);
+            }
+        }
+    }
+    if let Some(reached) = limits.get("limit_reached").and_then(json_scalar_string) {
+        out.insert(format!("{HEADER_PREFIX}limit-reached"), reached);
+    }
+    out
 }
 
 /// The payload served by `GET /usage`.
@@ -153,6 +231,53 @@ mod tests {
         let snap = snapshot_json();
         assert_eq!(snap["codex"]["rate_limits"], event);
         assert!(snap["codex"]["rate_limits_captured_at"].is_string());
+    }
+
+    #[test]
+    fn weekly_only_pro_event_maps_to_the_secondary_headers() {
+        let _g = SERIAL.lock().unwrap();
+        reset();
+        // Observed on a Pro plan 2026-09-30: only a 10080-minute window,
+        // reported under the event's "primary" label.
+        let event = serde_json::json!({
+            "type": "codex.rate_limits",
+            "plan_type": "prolite",
+            "credits": {"balance": "0", "has_credits": false, "unlimited": false},
+            "rate_limits": {
+                "allowed": true, "limit_reached": false,
+                "primary": {"used_percent": 12, "reset_at": 1791416924u64,
+                            "reset_after_seconds": 604800, "window_minutes": 10080},
+                "secondary": null
+            }
+        });
+        record_event(&event);
+        let snap = snapshot_json();
+        let h = &snap["codex"]["headers"];
+        assert_eq!(h["x-codex-secondary-used-percent"], "12");
+        assert_eq!(h["x-codex-secondary-window-minutes"], "10080");
+        assert_eq!(h["x-codex-secondary-reset-at"], "1791416924");
+        assert!(h.get("x-codex-primary-used-percent").is_none());
+        assert_eq!(h["x-codex-plan-type"], "prolite");
+        assert_eq!(h["x-codex-credits-has_credits"], "false");
+        assert_eq!(h["x-codex-limit-reached"], "false");
+        assert_eq!(snap["codex"]["source"], "websocket_rate_limits_event");
+    }
+
+    #[test]
+    fn five_hour_and_weekly_windows_map_by_length() {
+        let _g = SERIAL.lock().unwrap();
+        reset();
+        let event = serde_json::json!({
+            "type": "codex.rate_limits",
+            "rate_limits": {
+                "primary": {"used_percent": 40, "window_minutes": 300},
+                "secondary": {"used_percent": 7, "window_minutes": 10080}
+            }
+        });
+        record_event(&event);
+        let h = snapshot_json()["codex"]["headers"].clone();
+        assert_eq!(h["x-codex-primary-used-percent"], "40");
+        assert_eq!(h["x-codex-secondary-used-percent"], "7");
     }
 
     #[test]
