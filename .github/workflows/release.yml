@@ -44,7 +44,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           file "target/$TARGET/release/$BIN_NAME"
-          file "target/$TARGET/release/$BIN_NAME" | grep -q "statically linked"
+          file "target/$TARGET/release/$BIN_NAME" | grep -q -E "statically linked|static-pie linked"
           expected="claude-code-proxy ${VERSION#v}"
           actual="$(target/$TARGET/release/$BIN_NAME --version)"
           echo "version: $actual"
