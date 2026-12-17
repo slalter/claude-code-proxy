@@ -18,22 +18,30 @@ pub const ALLOWED_MODELS: &[&str] = &[
     "gpt-6-luna",
     "gpt-6-sol",
     "gpt-6.1-sol",
+    "gpt-6.3-astra",
 ];
 
+// GuruCloudAI: no alias may resolve to a Sol model (owner rule 2026-12-14:
+// nothing runs on Sol without explicit permission). Sol runs only when a
+// request names its id.
 pub const MODEL_ALIASES: &[(&str, &str)] = &[
     ("haiku", "gpt-6-luna"),
     ("claude-haiku-4-5", "gpt-6-luna"),
     ("claude-haiku-4-5-20251001", "gpt-6-luna"),
-    ("sonnet", "gpt-5.6-terra"),
-    ("claude-sonnet-4-6", "gpt-5.6-terra"),
-    ("claude-sonnet-5", "gpt-5.6-terra"),
-    ("opus", "gpt-6-sol"),
-    ("claude-opus-4-7", "gpt-6-sol"),
-    ("claude-opus-4-8", "gpt-6-sol"),
-    ("claude-opus-5", "gpt-6-sol"),
-    ("claude-opus-5-5", "gpt-6-sol"),
-    ("fable", "gpt-6-sol"),
-    ("claude-fable-5", "gpt-6-sol"),
+    ("sonnet", "gpt-6.3-astra"),
+    ("claude-sonnet-4-6", "gpt-6.3-astra"),
+    ("claude-sonnet-5", "gpt-6.3-astra"),
+    ("opus", "gpt-6.3-astra"),
+    ("claude-opus-4-7", "gpt-6.3-astra"),
+    ("claude-opus-4-8", "gpt-6.3-astra"),
+    ("claude-opus-5", "gpt-6.3-astra"),
+    ("claude-opus-5-5", "gpt-6.3-astra"),
+    ("fable", "gpt-6.3-astra"),
+    ("claude-fable-5", "gpt-6.3-astra"),
+    ("claude-fable-5-1", "gpt-6.3-astra"),
+    ("claude-fable-5-2", "gpt-6.3-astra"),
+    ("claude-sonnet-5-5", "gpt-6.3-astra"),
+    ("claude-haiku-5-5", "gpt-6-luna"),
 ];
 
 #[derive(Debug, Clone)]
@@ -131,6 +139,7 @@ pub fn uses_responses_lite(model: &str) -> bool {
             | "gpt-6-luna"
             | "gpt-6-sol"
             | "gpt-6.1-sol"
+            | "gpt-6.3-astra"
     )
 }
 
@@ -140,8 +149,8 @@ pub fn uses_responses_lite(model: &str) -> bool {
 /// full lane, so luna is upgraded to its nearest full-lane sibling.
 pub fn full_lane_web_search_model(model: &str) -> &str {
     match model {
-        "gpt-5.6-luna" => "gpt-5.6-sol",
-        "gpt-6-luna" => "gpt-6-sol",
+        "gpt-5.6-luna" => "gpt-6.3-astra",
+        "gpt-6-luna" => "gpt-6.3-astra",
         _ => model,
     }
 }
@@ -169,46 +178,48 @@ mod tests {
 
     #[test]
     fn web_search_upgrades_luna_to_full_lane_sibling() {
-        assert_eq!(full_lane_web_search_model("gpt-5.6-luna"), "gpt-5.6-sol");
+        assert_eq!(full_lane_web_search_model("gpt-5.6-luna"), "gpt-6.3-astra");
         assert_eq!(full_lane_web_search_model("gpt-5.6-sol"), "gpt-5.6-sol");
         assert_eq!(full_lane_web_search_model("gpt-5.6-terra"), "gpt-5.6-terra");
         assert_eq!(full_lane_web_search_model("gpt-5.4"), "gpt-5.4");
-        assert_eq!(full_lane_web_search_model("gpt-6-luna"), "gpt-6-sol");
+        assert_eq!(full_lane_web_search_model("gpt-6-luna"), "gpt-6.3-astra");
         assert_eq!(full_lane_web_search_model("gpt-6-sol"), "gpt-6-sol");
     }
 
     #[test]
-    fn sonnet_resolves_to_terra() {
-        let r = resolve_model_request("sonnet");
-        assert_eq!(r.model, "gpt-5.6-terra");
-    }
-
-    #[test]
-    fn sonnet_5_resolves_to_terra() {
-        let r = resolve_model_request("claude-sonnet-5");
-        assert_eq!(r.model, "gpt-5.6-terra");
-    }
-
-    #[test]
-    fn opus_resolves_to_sol() {
-        let r = resolve_model_request("opus");
-        assert_eq!(r.model, "gpt-6-sol");
-    }
-
-    #[test]
-    fn opus_aliases_resolve_to_sol() {
-        for model in ["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5"] {
-            let r = resolve_model_request(model);
-            assert_eq!(r.model, "gpt-6-sol");
+    fn claude_names_resolve_to_astra_6_3() {
+        for model in [
+            "sonnet",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
+            "opus",
+            "claude-opus-4-8",
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "fable",
+            "claude-fable-5",
+            "claude-fable-5-2",
+        ] {
+            assert_eq!(resolve_model_request(model).model, "gpt-6.3-astra", "{model}");
         }
     }
 
     #[test]
-    fn fable_5_resolves_to_sol() {
-        for model in ["fable", "claude-fable-5"] {
-            let r = resolve_model_request(model);
-            assert_eq!(r.model, "gpt-6-sol");
+    fn no_alias_or_search_upgrade_reaches_sol() {
+        for (alias, _) in MODEL_ALIASES {
+            let model = resolve_model_request(alias).model;
+            assert!(!model.contains("-sol"), "{alias} -> {model}");
+            assert!(!full_lane_web_search_model(&model).contains("-sol"), "{alias}");
         }
+    }
+
+    #[test]
+    fn gpt_6_3_astra_is_routed_on_the_lite_lane() {
+        assert!(is_valid_model_for_codex("gpt-6.3-astra"));
+        assert!(uses_responses_lite("gpt-6.3-astra"));
+        let fast = resolve_model_request("gpt-6.3-astra-fast");
+        assert_eq!(fast.model, "gpt-6.3-astra");
+        assert_eq!(fast.service_tier, Some(ServiceTier::Priority));
     }
 
     #[test]
