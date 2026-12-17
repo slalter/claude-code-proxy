@@ -736,7 +736,7 @@ mod tests {
                 "input":[]
             }));
             let resolved = shape_native_request(&mut body).unwrap();
-            assert_eq!(resolved.model, "gpt-5.6-sol");
+            assert_eq!(resolved.model, "gpt-6.3-astra");
             assert!(!resolved.use_responses_lite);
         }
     }
